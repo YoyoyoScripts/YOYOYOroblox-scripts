@@ -1,6 +1,6 @@
--- language: Luau, file: obsidian_hub.lua, target: Roblox Studio (LocalScript em StarterPlayerScripts — ambiente de teste próprio)
--- *Layout corrigido: ScrollingFrame com UIListLayout + UIPadding; cards com AutomaticSize.Y e tamanho relativo à largura; nada de Position manual.*
--- *Botões com altura fixa; sliders e toggles com altura determinada pelos próprios filhos.*
+-- language: Luau, file: obsidian_hub.lua, target: Roblox Studio (LocalScript em StarterPlayerScripts) ou executor em ambiente autorizado
+-- *LeftShift alterna o menu e o estado do mouse (livre no menu, travado no jogo). Cursores usam ImageLabel + UserInputService.MouseIconEnabled = false.*
+-- *Cursores: default 636810794, clique 6051250297, texto 9815899971.*
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -26,8 +26,15 @@ local Theme = {
     RadiusSm   = UDim.new(0, 6),
 }
 
+local Cursors = {
+    Default = "rbxassetid://636810794",
+    Click   = "rbxassetid://6051250297",
+    Text    = "rbxassetid://9815899971",
+    Size    = 28,
+}
+
 local State = {
-    Version = "v1.0.5",
+    Version = "v1.0.6",
     Tab = "Home",
     Search = "",
     Flags = {},
@@ -35,6 +42,7 @@ local State = {
     Profiles = {},
     ProfileName = "default",
     Notifications = {},
+    Open = true,
 }
 
 -- ============================================================
@@ -80,6 +88,60 @@ local function addGradient(parent, c1, c2, rot)
 end
 
 -- ============================================================
+-- CURSOR CUSTOMIZADO
+-- ============================================================
+local CursorGui
+local CursorImg
+local CursorState = "Default"
+
+local function createCursorGui(rootGui)
+    CursorGui = make("ScreenGui", {
+        Name = "OBSIDIAN_CURSOR",
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        DisplayOrder = 999,
+        Parent = LocalPlayer:WaitForChild("PlayerGui"),
+    })
+    CursorImg = make("ImageLabel", {
+        Name = "Cursor",
+        Size = UDim2.fromOffset(Cursors.Size, Cursors.Size),
+        BackgroundTransparency = 1,
+        Image = Cursors.Default,
+        ScaleType = Enum.ScaleType.Fit,
+        ZIndex = 999,
+        Parent = CursorGui,
+    })
+    UserInputService.MouseIconEnabled = false
+
+    UserInputService.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            CursorImg.Image = Cursors.Click
+            task.delay(0.12, function()
+                if CursorState == "Text" then CursorImg.Image = Cursors.Text
+                else CursorImg.Image = Cursors.Default end
+            end)
+        end
+    end)
+end
+
+local function setCursorMode(mode)
+    CursorState = mode
+    if not CursorImg then return end
+    CursorImg.Image = (mode == "Text") and Cursors.Text or Cursors.Default
+end
+
+local function updateCursorPosition()
+    if CursorImg then
+        local p = UserInputService:GetMouseLocation()
+        CursorImg.Position = UDim2.fromOffset(p.X, p.Y)
+    end
+end
+
+RunService = game:GetService("RunService")
+RunService.RenderStepped:Connect(updateCursorPosition)
+
+-- ============================================================
 -- NOTIFICAÇÃO
 -- ============================================================
 local NotifyLayer
@@ -115,15 +177,14 @@ local function Notify(title, text, kind)
 end
 
 -- ============================================================
--- COMPONENTES (cada um retorna Frame com AutomaticSize.Y)
+-- COMPONENTES
 -- ============================================================
 local Components = {}
 
 function Components.Toggle(parent, id, label, desc, initial, onChange)
     State.Flags[id] = initial == true
     local card = make("Frame", {
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
+        Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundColor3 = Theme.Graphite, BackgroundTransparency = 0.15, BorderSizePixel = 0, Parent = parent,
     })
     addRound(card); addStroke(card)
@@ -173,6 +234,7 @@ function Components.Toggle(parent, id, label, desc, initial, onChange)
     render()
 
     local btn = make("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", Parent = card })
+    btn.MouseEnter:Connect(function() setCursorMode("Default") end)
     btn.MouseButton1Click:Connect(function()
         State.Flags[id] = not State.Flags[id]; render()
         if onChange then safeCall(onChange, State.Flags[id]) end
@@ -385,6 +447,8 @@ buildPages()
 local PageHost, Sidebar, Header, SearchBox, NotifyLayer
 local TabButtons = {}
 local CurrentPageFrame
+local RootGui
+local RootFrame
 
 local function clearPage()
     if CurrentPageFrame then CurrentPageFrame:Destroy(); CurrentPageFrame = nil end
@@ -477,11 +541,8 @@ local function renderPage(pageName)
     })
 
     local list = make("Frame", {
-        Size = UDim2.new(1, -8, 0, 0),
-        Position = UDim2.new(0, 4, 0, 56),
-        BackgroundTransparency = 1,
-        AutomaticSize = Enum.AutomaticSize.Y,
-        Parent = frame,
+        Size = UDim2.new(1, -8, 0, 0), Position = UDim2.new(0, 4, 0, 56),
+        BackgroundTransparency = 1, AutomaticSize = Enum.AutomaticSize.Y, Parent = frame,
     })
     local layout = Instance.new("UIListLayout")
     layout.FillDirection = Enum.FillDirection.Vertical
@@ -561,22 +622,45 @@ local function makeSidebarButton(name, y)
     TabButtons[name] = { btn = b, lbl = lbl, marker = marker }
 end
 
+-- ============================================================
+-- TOGGLE DO MENU (LeftShift) + MOUSE LIVRE
+-- ============================================================
+local function setMenuOpen(open)
+    State.Open = open
+    if RootGui then RootGui.Enabled = open end
+    if CursorGui then CursorGui.Enabled = open end
+    UserInputService.MouseIconEnabled = not open
+    UserInputService.MouseBehavior = open and Enum.MouseBehavior.Default or Enum.MouseBehavior.LockCenter
+    if open then
+        setCursorMode("Default")
+    end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if input.KeyCode == Enum.KeyCode.LeftShift then
+        setMenuOpen(not State.Open)
+    end
+end)
+
+-- ============================================================
+-- UI BUILD
+-- ============================================================
 local function buildUI()
-    local RootGui = make("ScreenGui", {
+    RootGui = make("ScreenGui", {
         Name = "OBSIDIAN_HUB", ResetOnSpawn = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Parent = LocalPlayer:WaitForChild("PlayerGui"),
     })
-    local root = make("Frame", {
+    RootFrame = make("Frame", {
         Name = "Root", Size = UDim2.new(0, 760, 0, 500),
         Position = UDim2.new(0.5, -380, 0.5, -250),
         BackgroundColor3 = Theme.Charcoal, BorderSizePixel = 0, Active = true, Draggable = true, Parent = RootGui,
     })
-    addRound(root, UDim.new(0, 16)); addStroke(root, Theme.PurpleGlow, 0.5)
-    addGradient(root, Color3.fromRGB(20, 22, 30), Color3.fromRGB(14, 15, 20), 90)
+    addRound(RootFrame, UDim.new(0, 16)); addStroke(RootFrame, Theme.PurpleGlow, 0.5)
+    addGradient(RootFrame, Color3.fromRGB(20, 22, 30), Color3.fromRGB(14, 15, 20), 90)
 
     Header = make("Frame", {
         Size = UDim2.new(1, 0, 0, 52), BackgroundColor3 = Theme.Graphite,
-        BackgroundTransparency = 0.1, BorderSizePixel = 0, Parent = root,
+        BackgroundTransparency = 0.1, BorderSizePixel = 0, Parent = RootFrame,
     })
     addRound(Header, UDim.new(0, 14))
 
@@ -612,6 +696,8 @@ local function buildUI()
         State.Search = SearchBox.Text
         if State.Tab ~= "Home" then renderPage(State.Tab) end
     end)
+    SearchBox.Focused:Connect(function() setCursorMode("Text") end)
+    SearchBox.FocusLost:Connect(function() setCursorMode("Default") end)
 
     local function headerBtn(text, x, color)
         local b = make("TextButton", {
@@ -629,19 +715,19 @@ local function buildUI()
 
     Sidebar = make("Frame", {
         Size = UDim2.new(0, 150, 1, -52), Position = UDim2.new(0, 0, 0, 52),
-        BackgroundColor3 = Theme.Graphite, BackgroundTransparency = 0.25, BorderSizePixel = 0, Parent = root,
+        BackgroundColor3 = Theme.Graphite, BackgroundTransparency = 0.25, BorderSizePixel = 0, Parent = RootFrame,
     })
 
     PageHost = make("Frame", {
         Size = UDim2.new(1, -150, 1, -52), Position = UDim2.new(0, 150, 0, 52),
-        BackgroundColor3 = Theme.Charcoal, BackgroundTransparency = 0.2, BorderSizePixel = 0, Parent = root,
+        BackgroundColor3 = Theme.Charcoal, BackgroundTransparency = 0.2, BorderSizePixel = 0, Parent = RootFrame,
     })
 
     make("TextLabel", {
         Size = UDim2.new(1, -16, 0, 18), Position = UDim2.new(0, 156, 1, -22),
         BackgroundTransparency = 1, Font = Theme.FontMono, TextSize = 10, TextColor3 = Theme.Gray,
         TextXAlignment = Enum.TextXAlignment.Left,
-        Text = string.format("OBSIDIAN HUB %s  •  Hide & Block  •  Demo Mode", State.Version), Parent = root,
+        Text = string.format("OBSIDIAN HUB %s  •  Hide & Block  •  Shift = abrir/fechar", State.Version), Parent = RootFrame,
     })
 
     NotifyLayer = make("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 100, Parent = RootGui })
@@ -655,12 +741,14 @@ local function buildUI()
     end
 
     minBtn.MouseButton1Click:Connect(function()
-        root.Size = UDim2.new(0, 760, 0, 52); PageHost.Visible = false; Sidebar.Visible = false
+        RootFrame.Size = UDim2.new(0, 760, 0, 52); PageHost.Visible = false; Sidebar.Visible = false
     end)
-    closeBtn.MouseButton1Click:Connect(function() RootGui:Destroy() end)
+    closeBtn.MouseButton1Click:Connect(function() RootGui:Destroy(); if CursorGui then CursorGui:Destroy() end; UserInputService.MouseIconEnabled = true end)
 
+    createCursorGui(RootGui)
     renderPage("Home")
+    setMenuOpen(true)
 end
 
 safeCall(buildUI)
-Notify("OBSIDIAN HUB", "Interface carregada — layout corrigido", "success")
+Notify("OBSIDIAN HUB", "LeftShift alterna o menu • mouse livre e cursores ativos", "success")
